@@ -1,0 +1,41 @@
+#include <windows.h>
+#include "resource.h"
+
+#pragma code_page(65001)
+
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
+IDI_APP_ICON ICON "app.ico"
+
+IDR_SPLASH_PNG      RCDATA "splash_logo.png"
+IDR_HEADER_PNG      RCDATA "header_logo.png"
+IDR_ADB_EXE         RCDATA "../vendor/platform-tools/adb.exe"
+IDR_ADB_WIN_API     RCDATA "../vendor/platform-tools/AdbWinApi.dll"
+IDR_ADB_WIN_USB_API RCDATA "../vendor/platform-tools/AdbWinUsbApi.dll"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     1,1,0,0
+PRODUCTVERSION  1,1,0,0
+FILEFLAGSMASK   0x3fL
+FILEFLAGS       0x0L
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "041F04B0"
+        BEGIN
+            VALUE "CompanyName",      "Aslan Technologies\0"
+            VALUE "FileDescription",  "AslanAndırovit - Erişilebilir Android USB Uygulama Kaldırıcı\0"
+            VALUE "FileVersion",      "1.1.0.0\0"
+            VALUE "InternalName",     "aslanandırovit\0"
+            VALUE "OriginalFilename", "aslanandırovit.exe\0"
+            VALUE "ProductName",      "AslanAndırovit\0"
+            VALUE "ProductVersion",   "1.1.0.0\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x041F, 1200
+    END
+END
