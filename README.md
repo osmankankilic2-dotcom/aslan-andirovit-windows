@@ -6,6 +6,8 @@ Every control is built with native Win32 common controls, explicit MSAA (`IAccPr
 
 - **Pre-built standalone executable (`.exe`):** available on the **[Releases](../../releases)** page.
 - **Linux / Debian / Ubuntu / Linux Mint edition (`.deb`, GTK 3 + ATK / Orca):** see **[aslan-andirovit-linux](https://github.com/osmankankilic2-dotcom/aslan-andirovit-linux)**.
+- **Direct download, v1.1.0 (`.exe`):** [AslanAndirovit_v1.1.0_Windows_x64.exe](https://github.com/osmankankilic2-dotcom/aslan-andirovit-windows/releases/download/v1.1.0/AslanAndirovit_v1.1.0_Windows_x64.exe)
+- **Doğrudan indirme, v1.1.0 (`.exe`):** [AslanAndirovit_v1.1.0_Windows_x64.exe](https://github.com/osmankankilic2-dotcom/aslan-andirovit-windows/releases/download/v1.1.0/AslanAndirovit_v1.1.0_Windows_x64.exe)
 
 ---
 
