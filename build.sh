@@ -27,7 +27,8 @@ fi
     x86_64-w64-mingw32-windres resources.rc -O coff -o ../build/resources.o
 )
 
-x86_64-w64-mingw32-g++ \
+CXX_BIN="$(command -v x86_64-w64-mingw32-g++-posix || command -v x86_64-w64-mingw32-g++)"
+"$CXX_BIN" \
     -O2 -std=c++17 -municode -mwindows \
     -static -static-libgcc -static-libstdc++ \
     src/main.cpp build/resources.o \

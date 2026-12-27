@@ -28,6 +28,7 @@
 #define IDC_LBL_STATUS        1014
 #define IDC_LBL_COUNT         1015
 #define IDC_LBL_LIVE_ALERT    1020
+#define IDC_BTN_CLEAN         1021
 
 #define ID_ACCEL_HELP         1101
 #define ID_ACCEL_REFRESH      1102
@@ -44,3 +45,5 @@
 #define WM_APP_ACTION_DONE    (WM_APP + 4)
 #define WM_APP_ADB_READY      (WM_APP + 5)
 #define WM_APP_LOG_LINE       (WM_APP + 6)
+#define WM_APP_CLEAN_SCAN_DONE (WM_APP + 7)
+#define WM_APP_CLEAN_DONE     (WM_APP + 8)

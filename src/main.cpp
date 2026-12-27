@@ -48,11 +48,29 @@ struct AppItem {
     bool isCritical = false;
 };
 
+static const wchar_t* kAppVersion = L"2.0.4";
+
 struct ActionResult {
     int successCount = 0;
     int failCount = 0;
     std::wstring summaryTitle;
     std::wstring summaryBody;
+};
+
+struct StorageScanReport {
+    std::wstring serial;
+    long long freeBeforeKb = -1;
+    long long extCacheKb = 0;
+    long long thumbKb = 0;
+    long long tempKb = 0;
+    long long orphanKb = 0;
+    std::vector<std::wstring> orphans;
+};
+
+struct StorageCleanResult {
+    long long freeBeforeKb = -1;
+    long long freeAfterKb = -1;
+    int removedOrphans = 0;
 };
 
 // ---------------------------------------------------------------------------
@@ -85,6 +103,7 @@ static HWND g_hLblCount = nullptr;
 static HWND g_hBtnUninstall = nullptr;
 static HWND g_hBtnDisable = nullptr;
 static HWND g_hBtnRestore = nullptr;
+static HWND g_hBtnClean = nullptr;
 static HWND g_hProgress = nullptr;
 
 static HWND g_hLblLog = nullptr;
@@ -331,9 +350,39 @@ static bool IsCriticalSystemPackage(const std::wstring& pkg) {
         L"com.sec.android.app.launcher",
         L"com.miui.home",
         L"com.huawei.android.launcher",
-        L"com.oppo.launcher"
+        L"com.oppo.launcher",
+        L"com.nirenr.talkman",
+        L"com.google.android.accessibility.switchaccess",
+        L"com.samsung.android.app.talkback",
+        L"com.reecedunn.espeak",
+        L"com.acapelagroup.android.tts",
+        L"com.svox.pico"
     };
     return kCritical.count(pkg) > 0;
+}
+
+static bool IsCleanerSafeSkipPrefix(const std::wstring& pkg) {
+    static const wchar_t* kPrefixes[] = {
+        L"com.android.", L"com.google.", L"com.samsung.", L"com.sec.",
+        L"com.miui.", L"com.xiaomi.", L"com.whatsapp", L"org.telegram"
+    };
+    for (const wchar_t* pref : kPrefixes) {
+        if (pkg.rfind(pref, 0) == 0) return true;
+    }
+    return false;
+}
+
+static std::wstring FormatSizeKb(long long kb) {
+    if (kb <= 0) return L"0 MB";
+    wchar_t buf[64];
+    if (kb >= 1024LL * 1024LL) {
+        double gb = (double)kb / (1024.0 * 1024.0);
+        swprintf(buf, 64, L"%.2f GB", gb);
+    } else {
+        double mb = (double)kb / 1024.0;
+        swprintf(buf, 64, L"%.1f MB", mb);
+    }
+    return buf;
 }
 
 static std::wstring GetFriendlyAppName(const std::wstring& pkg) {
@@ -909,6 +958,7 @@ static void SetControlsEnabled(bool enabled) {
     EnableWindow(g_hBtnUninstall, enabled);
     EnableWindow(g_hBtnDisable, enabled);
     EnableWindow(g_hBtnRestore, enabled);
+    EnableWindow(g_hBtnClean, enabled);
 }
 
 // ---------------------------------------------------------------------------
@@ -950,10 +1000,21 @@ static void StartRefreshDevicesAsync(bool manualTrigger) {
 
 static void SaveRemovedPackageHistory(const std::wstring& pkg) {
     if (g_dataDir.empty()) return;
-    std::string path = WideToUtf8(g_dataDir + L"\\kaldirilan_uygulamalar.txt");
-    std::ofstream ofs(path, std::ios::app);
-    if (ofs) {
-        ofs << WideToUtf8(pkg) << "\n";
+    std::wstring path = g_dataDir + L"\\kaldirilan_uygulamalar.txt";
+    HANDLE hFile = CreateFileW(
+        path.c_str(),
+        FILE_APPEND_DATA,
+        FILE_SHARE_READ,
+        nullptr,
+        OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr
+    );
+    if (hFile != INVALID_HANDLE_VALUE) {
+        std::string line = WideToUtf8(pkg) + "\n";
+        DWORD written = 0;
+        WriteFile(hFile, line.data(), (DWORD)line.size(), &written, nullptr);
+        CloseHandle(hFile);
     }
 }
 
@@ -1086,6 +1147,7 @@ static void ShowUsbHelpDialog(HWND hParent) {
         L"   - Ctrl+F veya Alt+A: Uygulama arama kutusuna git\n"
         L"   - Alt+F: Kategori filtresini değiştir\n"
         L"   - Alt+K veya Delete: Seçilen uygulamaları kaldır\n"
+        L"   - Alt+E: Güvenli depolama, önbellek ve kalıntı temizliği\n"
         L"   - F5 veya Alt+Y: Cihazı ve listeyi yenile";
 
     MessageBoxW(hParent, helpText, L"AslanAndırovit — USB Bağlantı ve Klavye Rehberi", MB_OK | MB_ICONINFORMATION);
@@ -1194,18 +1256,37 @@ static void HandleRestoreApps() {
 
     std::vector<AppItem> fromHistory;
     if (!g_dataDir.empty()) {
-        std::ifstream ifs(WideToUtf8(g_dataDir + L"\\kaldirilan_uygulamalar.txt"));
-        std::set<std::wstring> uniquePkgs;
-        std::string line;
-        while (std::getline(ifs, line)) {
-            std::wstring pkg = Trim(Utf8ToWide(line));
-            if (!pkg.empty()) uniquePkgs.insert(pkg);
-        }
-        for (const auto& pkg : uniquePkgs) {
-            AppItem item;
-            item.packageId = pkg;
-            item.friendlyName = GetFriendlyAppName(pkg);
-            fromHistory.push_back(item);
+        std::wstring path = g_dataDir + L"\\kaldirilan_uygulamalar.txt";
+        HANDLE hFile = CreateFileW(
+            path.c_str(),
+            GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            nullptr
+        );
+        if (hFile != INVALID_HANDLE_VALUE) {
+            std::string raw;
+            char buf[4096];
+            DWORD readBytes = 0;
+            while (ReadFile(hFile, buf, sizeof(buf), &readBytes, nullptr) && readBytes > 0) {
+                raw.append(buf, readBytes);
+            }
+            CloseHandle(hFile);
+            std::istringstream iss(raw);
+            std::set<std::wstring> uniquePkgs;
+            std::string line;
+            while (std::getline(iss, line)) {
+                std::wstring pkg = Trim(Utf8ToWide(line));
+                if (!pkg.empty()) uniquePkgs.insert(pkg);
+            }
+            for (const auto& pkg : uniquePkgs) {
+                AppItem item;
+                item.packageId = pkg;
+                item.friendlyName = GetFriendlyAppName(pkg);
+                fromHistory.push_back(item);
+            }
         }
     }
 
@@ -1231,6 +1312,202 @@ static void HandleRestoreApps() {
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// Safe Storage, Cache & Uninstalled App Residual Cleaner
+// ---------------------------------------------------------------------------
+
+static long long QueryFreeSpaceKb(const std::wstring& serial) {
+    std::wstring out;
+    DWORD code = 0;
+    RunAdbCommand(
+        L"-s \"" + serial + L"\" shell sh -c \"df -k /data 2>/dev/null || df -k /sdcard 2>/dev/null\"",
+        out, code, 10000
+    );
+    std::wistringstream iss(out);
+    std::wstring line;
+    while (std::getline(iss, line)) {
+        std::wistringstream ls(line);
+        std::wstring c1, c2, c3, c4;
+        if (ls >> c1 >> c2 >> c3 >> c4) {
+            bool allDigits = !c4.empty();
+            for (wchar_t ch : c4) {
+                if (ch < L'0' || ch > L'9') { allDigits = false; break; }
+            }
+            if (allDigits) {
+                try { return std::stoll(c4); } catch (...) {}
+            }
+        }
+    }
+    return -1;
+}
+
+static long long QueryDuKb(const std::wstring& serial, const std::wstring& shellExpr) {
+    std::wstring out;
+    DWORD code = 0;
+    RunAdbCommand(L"-s \"" + serial + L"\" shell sh -c \"" + shellExpr + L"\"", out, code, 18000);
+    long long total = 0;
+    std::wistringstream iss(out);
+    std::wstring line;
+    while (std::getline(iss, line)) {
+        std::wistringstream ls(line);
+        std::wstring first;
+        if (ls >> first) {
+            bool allDigits = !first.empty();
+            for (wchar_t ch : first) {
+                if (ch < L'0' || ch > L'9') { allDigits = false; break; }
+            }
+            if (allDigits) {
+                try { total += std::stoll(first); } catch (...) {}
+            }
+        }
+    }
+    return total;
+}
+
+static void HandleStorageClean() {
+    if (g_activeSerial.empty()) {
+        MessageBoxW(
+            g_hMainWnd,
+            L"Lütfen önce USB hata ayıklaması açık bir Android telefon bağlayın. Yardım için F1 tuşuna basabilirsiniz.",
+            L"Telefon Bağlı Değil",
+            MB_OK | MB_ICONWARNING
+        );
+        return;
+    }
+    if (g_busy.exchange(true)) return;
+
+    SetControlsEnabled(false);
+    SendMessageW(g_hProgress, PBM_SETRANGE, 0, MAKELPARAM(0, 100));
+    SendMessageW(g_hProgress, PBM_SETPOS, 25, 0);
+    SetStatusAndAnnounce(L"Telefondaki önbellekler ve gereksiz kalıntılar taranıyor, lütfen bekleyin...", true);
+    AppendLogLineUI(L"Depolama ve kalıntı taraması başlatıldı...");
+
+    std::wstring serial = g_activeSerial;
+    std::set<std::wstring> fallbackInstalled;
+    for (const auto& a : g_allApps) fallbackInstalled.insert(a.packageId);
+
+    std::thread([serial, fallbackInstalled]() {
+        auto* rep = new StorageScanReport();
+        rep->serial = serial;
+        rep->freeBeforeKb = QueryFreeSpaceKb(serial);
+        rep->extCacheKb = QueryDuKb(serial, L"du -sk /sdcard/Android/data/*/cache /sdcard/Android/data/*/code_cache 2>/dev/null");
+        rep->thumbKb = QueryDuKb(serial, L"du -sk /sdcard/DCIM/.thumbnails /sdcard/Pictures/.thumbnails /sdcard/Movies/.thumbnails 2>/dev/null");
+        rep->tempKb = QueryDuKb(serial, L"du -sk /sdcard/MIUI/debug_log /sdcard/temp /sdcard/tmp 2>/dev/null");
+
+        std::wstring outPkgs;
+        DWORD code = 0;
+        RunAdbCommand(L"-s \"" + serial + L"\" shell pm list packages -u", outPkgs, code, 15000);
+        auto installedAll = ParsePackageLines(outPkgs);
+        if (installedAll.empty()) installedAll = fallbackInstalled;
+
+        if (!installedAll.empty()) {
+            std::wstring outDirs;
+            RunAdbCommand(
+                L"-s \"" + serial + L"\" shell ls -1 /sdcard/Android/data 2>/dev/null",
+                outDirs, code, 12000
+            );
+            auto collectOrphans = [&](const std::wstring& baseDir, const std::wstring& lsOut) {
+                std::wistringstream iss(lsOut);
+                std::wstring name;
+                while (std::getline(iss, name)) {
+                    name = Trim(name);
+                    if (name.empty() || name.find(L'.') == std::wstring::npos) continue;
+                    if (name.find(L'/') != std::wstring::npos || name.find(L' ') != std::wstring::npos || name.find(L"..") != std::wstring::npos) continue;
+                    if (installedAll.count(name) > 0 || IsCriticalSystemPackage(name) || IsCleanerSafeSkipPrefix(name)) continue;
+                    rep->orphans.push_back(baseDir + L"/" + name);
+                }
+            };
+            collectOrphans(L"/sdcard/Android/data", outDirs);
+
+            std::wstring outObb;
+            RunAdbCommand(
+                L"-s \"" + serial + L"\" shell ls -1 /sdcard/Android/obb 2>/dev/null",
+                outObb, code, 12000
+            );
+            collectOrphans(L"/sdcard/Android/obb", outObb);
+
+            if (!rep->orphans.empty()) {
+                std::wstring duCmd = L"du -sk";
+                size_t limit = std::min<size_t>(rep->orphans.size(), 120);
+                for (size_t i = 0; i < limit; ++i) {
+                    duCmd += L" '" + rep->orphans[i] + L"'";
+                }
+                duCmd += L" 2>/dev/null";
+                rep->orphanKb = QueryDuKb(serial, duCmd);
+            }
+        }
+
+        if (!PostMessageW(g_hMainWnd, WM_APP_CLEAN_SCAN_DONE, 0, (LPARAM)rep)) {
+            delete rep;
+            g_busy = false;
+        }
+    }).detach();
+}
+
+static void StartStorageCleanExecutionAsync(const StorageScanReport& rep) {
+    if (rep.serial.empty() || g_busy.exchange(true)) return;
+    SetControlsEnabled(false);
+    SendMessageW(g_hProgress, PBM_SETRANGE, 0, MAKELPARAM(0, 5));
+    SendMessageW(g_hProgress, PBM_SETPOS, 0, 0);
+    SetStatusAndAnnounce(L"Gereksiz dosyalar ve önbellekler temizleniyor, lütfen bekleyin...", true);
+
+    std::thread([rep]() {
+        DWORD code = 0;
+        std::wstring out;
+
+        PostMessageW(g_hMainWnd, WM_APP_ACTION_PROG, 1, 5);
+        PostLog(L"1/5: Sistem ve dahili uygulama önbellekleri temizleniyor (pm trim-caches)...");
+        RunAdbCommand(L"-s \"" + rep.serial + L"\" shell pm trim-caches 999999999999", out, code, 35000);
+
+        PostMessageW(g_hMainWnd, WM_APP_ACTION_PROG, 2, 5);
+        PostLog(L"2/5: Harici uygulama önbellek klasörleri temizleniyor...");
+        RunAdbCommand(
+            L"-s \"" + rep.serial + L"\" shell sh -c \"for d in /sdcard/Android/data/*/cache /sdcard/Android/data/*/code_cache; do [ -d \\\"$d\\\" ] && rm -rf \\\"$d\\\"/* 2>/dev/null; done\"",
+            out, code, 30000
+        );
+
+        PostMessageW(g_hMainWnd, WM_APP_ACTION_PROG, 3, 5);
+        PostLog(L"3/5: Galeri küçük resim önbellekleri (.thumbnails) temizleniyor...");
+        RunAdbCommand(
+            L"-s \"" + rep.serial + L"\" shell sh -c \"for d in /sdcard/DCIM/.thumbnails /sdcard/Pictures/.thumbnails /sdcard/Movies/.thumbnails; do [ -d \\\"$d\\\" ] && rm -rf \\\"$d\\\"/* 2>/dev/null; done\"",
+            out, code, 25000
+        );
+
+        PostMessageW(g_hMainWnd, WM_APP_ACTION_PROG, 4, 5);
+        PostLog(L"4/5: Geçici dosyalar ve hata günlükleri temizleniyor...");
+        RunAdbCommand(
+            L"-s \"" + rep.serial + L"\" shell sh -c \"for d in /sdcard/MIUI/debug_log /sdcard/temp /sdcard/tmp; do [ -d \\\"$d\\\" ] && rm -rf \\\"$d\\\"/* 2>/dev/null; done\"",
+            out, code, 20000
+        );
+
+        PostMessageW(g_hMainWnd, WM_APP_ACTION_PROG, 5, 5);
+        int removed = 0;
+        if (!rep.orphans.empty()) {
+            PostLog(L"5/5: " + std::to_wstring(rep.orphans.size()) + L" adet kaldırılmış uygulama kalıntısı siliniyor...");
+            for (const auto& dpath : rep.orphans) {
+                if (dpath.rfind(L"/sdcard/Android/data/", 0) == 0 || dpath.rfind(L"/sdcard/Android/obb/", 0) == 0) {
+                    if (RunAdbCommand(L"-s \"" + rep.serial + L"\" shell rm -rf \"" + dpath + L"\"", out, code, 12000) && code == 0) {
+                        ++removed;
+                    }
+                }
+            }
+        } else {
+            PostLog(L"5/5: Kaldırılmış uygulama kalıntısı bulunmadı.");
+        }
+
+        auto* res = new StorageCleanResult();
+        res->freeBeforeKb = rep.freeBeforeKb;
+        res->freeAfterKb = QueryFreeSpaceKb(rep.serial);
+        res->removedOrphans = removed;
+
+        if (!PostMessageW(g_hMainWnd, WM_APP_CLEAN_DONE, 0, (LPARAM)res)) {
+            delete res;
+            g_busy = false;
+        }
+    }).detach();
+}
+
 // ---------------------------------------------------------------------------
 // Splash Screen Window (Açılış Logosu)
 // ---------------------------------------------------------------------------
@@ -1251,7 +1528,7 @@ static void CloseSplashAndActivateMain() {
         ShowWindow(g_hMainWnd, SW_SHOW);
         UpdateWindow(g_hMainWnd);
         SetForegroundWindow(g_hMainWnd);
-        SetFocus(g_hCmbDevices);
+        SetFocus(!g_allApps.empty() ? g_hListApps : g_hCmbDevices);
 
         if (!g_pendingPostSplashAnnouncement.empty()) {
             std::wstring pending = g_pendingPostSplashAnnouncement;
@@ -1337,7 +1614,7 @@ static LRESULT CALLBACK SplashWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM
             RECT txtRc = {Scale(16), imgH + Scale(4), W - Scale(16), H};
             DrawTextW(
                 hdc,
-                L"AslanAndırovit başlatılıyor — Android USB Uygulama Kaldırıcı",
+                L"AslanAndırovit v2.0.4 başlatılıyor — Android USB Uygulama Yöneticisi",
                 -1,
                 &txtRc,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE
@@ -1432,12 +1709,19 @@ static void LayoutControls(HWND hWnd) {
     MoveWindow(g_hListApps, pad, listTop, W - 2 * pad, listH, TRUE);
     MoveWindow(g_hLblCount, pad, countY, W - 2 * pad, countH, TRUE);
 
-    int btnUninstW = Scale(275);
-    int btnDisW = Scale(175);
-    int btnResW = Scale(220);
-    MoveWindow(g_hBtnUninstall, pad, actionY, btnUninstW, actionH, TRUE);
-    MoveWindow(g_hBtnDisable, pad + btnUninstW + Scale(10), actionY, btnDisW, actionH, TRUE);
-    MoveWindow(g_hBtnRestore, pad + btnUninstW + Scale(10) + btnDisW + Scale(10), actionY, btnResW, actionH, TRUE);
+    int btnUninstW = Scale(245);
+    int btnDisW = Scale(155);
+    int btnResW = Scale(195);
+    int btnCleanW = Scale(180);
+    int gap = Scale(8);
+    int ax = pad;
+    MoveWindow(g_hBtnUninstall, ax, actionY, btnUninstW, actionH, TRUE);
+    ax += btnUninstW + gap;
+    MoveWindow(g_hBtnDisable, ax, actionY, btnDisW, actionH, TRUE);
+    ax += btnDisW + gap;
+    MoveWindow(g_hBtnRestore, ax, actionY, btnResW, actionH, TRUE);
+    ax += btnResW + gap;
+    MoveWindow(g_hBtnClean, ax, actionY, btnCleanW, actionH, TRUE);
 
     MoveWindow(g_hProgress, pad, progY, W - 2 * pad, progH, TRUE);
     MoveWindow(g_hLblLog, pad, lblLogY, W - 2 * pad, lblLogH, TRUE);
@@ -1621,12 +1905,13 @@ static LRESULT CALLBACK MainWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
                 WS_CHILD | WS_VISIBLE,
                 0, 0, 400, 20, hWnd, (HMENU)IDC_LBL_COUNT, g_hInst, nullptr
             );
+            SetControlAccessibility(g_hLblCount, L"Seçilen: 0 uygulama, Toplam: 0 uygulama");
 
             // 4. Action Buttons
             g_hBtnUninstall = CreateWindowExW(
                 0, L"BUTTON", L"Seçilen Uygulamaları &Kaldır (Delete)",
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
-                0, 0, 260, 36, hWnd, (HMENU)IDC_BTN_UNINSTALL, g_hInst, nullptr
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                0, 0, 245, 36, hWnd, (HMENU)IDC_BTN_UNINSTALL, g_hInst, nullptr
             );
             SetControlAccessibility(
                 g_hBtnUninstall,
@@ -1654,6 +1939,17 @@ static LRESULT CALLBACK MainWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
                 g_hBtnRestore,
                 L"Uygulamaları Geri Yükle veya Etkinleştir",
                 L"Devre dışı bırakılan veya daha önce kaldırılan sistem uygulamalarını geri yükler. Kısayol Alt+G."
+            );
+
+            g_hBtnClean = CreateWindowExW(
+                0, L"BUTTON", L"Depolama T&emizle",
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                0, 0, 180, 36, hWnd, (HMENU)IDC_BTN_CLEAN, g_hInst, nullptr
+            );
+            SetControlAccessibility(
+                g_hBtnClean,
+                L"Depolama ve Kalıntı Temizliği",
+                L"Kişisel dosyalara dokunmadan uygulama önbelleklerini, küçük resimleri ve kaldırılmış uygulama kalıntılarını güvenli şekilde temizler. Kısayol Alt+E."
             );
 
             g_hProgress = CreateWindowExW(
@@ -1684,7 +1980,7 @@ static LRESULT CALLBACK MainWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
                 g_hLblDevices, g_hCmbDevices, g_hBtnRefreshDev, g_hBtnHelp,
                 g_hLblSearch, g_hEdtSearch, g_hLblFilter, g_hCmbFilter,
                 g_hBtnSelectAll, g_hBtnClearSel, g_hLblList, g_hListApps,
-                g_hLblCount, g_hBtnDisable, g_hBtnRestore, g_hLblLog
+                g_hLblCount, g_hBtnDisable, g_hBtnRestore, g_hBtnClean, g_hLblLog
             };
             for (HWND h : normalCtrls) {
                 SendMessageW(h, WM_SETFONT, (WPARAM)g_hFontNormal, TRUE);
@@ -1761,14 +2057,14 @@ static LRESULT CALLBACK MainWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
             HGDIOBJ oldFont = SelectObject(hdc, g_hFontTitle);
             SetTextColor(hdc, RGB(255, 255, 255));
             RECT titleRc = {textLeft, Scale(9), rc.right - Scale(16), Scale(36)};
-            DrawTextW(hdc, L"AslanAndırovit  —  Aslan Technologies", -1, &titleRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            DrawTextW(hdc, L"AslanAndırovit v2.0.4  —  Aslan Technologies", -1, &titleRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
             SelectObject(hdc, g_hFontNormal);
             SetTextColor(hdc, RGB(210, 216, 226));
             RECT subRc = {textLeft, Scale(36), rc.right - Scale(16), Scale(59)};
             DrawTextW(
                 hdc,
-                L"Ekran okuyucu uyumlu Android USB uygulama kaldırıcı (Rehber: F1 | Yenile: F5 | Ara: Ctrl+F)",
+                L"Ekran okuyucu uyumlu Android USB uygulama yöneticisi ve temizleyici (Rehber: F1 | Yenile: F5 | Ara: Ctrl+F)",
                 -1,
                 &subRc,
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS
@@ -1841,6 +2137,11 @@ static LRESULT CALLBACK MainWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
                         BOOL cur = ListView_GetCheckState(g_hListApps, nmia->iItem);
                         ListView_SetCheckState(g_hListApps, nmia->iItem, !cur);
                     }
+                } else if (nmhdr->code == LVN_KEYDOWN) {
+                    auto* nmkd = reinterpret_cast<LPNMLVKEYDOWN>(lParam);
+                    if (nmkd->wVKey == VK_DELETE) {
+                        HandleUninstallOrDisable(PackageOp::Uninstall);
+                    }
                 }
             }
             return 0;
@@ -1907,6 +2208,8 @@ static LRESULT CALLBACK MainWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
                 HandleUninstallOrDisable(PackageOp::Disable);
             } else if (id == IDC_BTN_RESTORE) {
                 HandleRestoreApps();
+            } else if (id == IDC_BTN_CLEAN) {
+                HandleStorageClean();
             }
             return 0;
         }
@@ -2077,6 +2380,89 @@ static LRESULT CALLBACK MainWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
             return 0;
         }
 
+        case WM_APP_CLEAN_SCAN_DONE: {
+            auto* repPtr = reinterpret_cast<StorageScanReport*>(lParam);
+            g_busy = false;
+            SetControlsEnabled(true);
+            SendMessageW(g_hProgress, PBM_SETPOS, 0, 0);
+            if (!repPtr) return 0;
+            StorageScanReport rep = std::move(*repPtr);
+            delete repPtr;
+
+            long long totalMeasuredKb = rep.extCacheKb + rep.thumbKb + rep.tempKb + rep.orphanKb;
+            std::wstring freeStr = (rep.freeBeforeKb >= 0) ? FormatSizeKb(rep.freeBeforeKb) : L"Bilinmiyor";
+
+            AppendLogLineUI(
+                L"Tarama bitti — Boş alan: " + freeStr +
+                L" | Harici önbellek: " + FormatSizeKb(rep.extCacheKb) +
+                L" | Küçük resimler: " + FormatSizeKb(rep.thumbKb) +
+                L" | Kalıntı klasör: " + std::to_wstring(rep.orphans.size()) +
+                L" adet (" + FormatSizeKb(rep.orphanKb) + L")"
+            );
+
+            std::wstring body =
+                L"Telefondaki mevcut boş alan: " + freeStr + L"\n\n"
+                L"Güvenle temizlenecek alanlar:\n"
+                L"  - Android sistem ve tüm uygulama içi önbellekleri (pm trim-caches)\n"
+                L"  - Harici uygulama önbellekleri: " + FormatSizeKb(rep.extCacheKb) + L"\n"
+                L"  - Galeri küçük resim önbelleği (.thumbnails): " + FormatSizeKb(rep.thumbKb) + L"\n"
+                L"  - Geçici ve hata günlüğü klasörleri: " + FormatSizeKb(rep.tempKb) + L"\n"
+                L"  - Kaldırılmış uygulama kalıntıları: " + std::to_wstring(rep.orphans.size()) + L" klasör (" + FormatSizeKb(rep.orphanKb) + L")\n"
+                L"  - Ölçülebilen harici toplam: " + FormatSizeKb(totalMeasuredKb) + L" (+ dahili uygulama önbellekleri)\n\n"
+                L"Güvenlik garantisi: Fotoğraflarınız, videolarınız, belgeleriniz, indirilenler, WhatsApp/Telegram verileri ve TalkBack kesinlikle silinmez.\n\n"
+                L"Temizliği başlatmak ister misiniz?";
+
+            SetStatusAndAnnounce(L"Depolama taraması tamamlandı. Onay bekleniyor.", true);
+            int ans = MessageBoxW(
+                hWnd,
+                body.c_str(),
+                L"Depolama ve Kalıntı Temizliği Onayı",
+                MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2
+            );
+            if (ans == IDYES) {
+                StartStorageCleanExecutionAsync(rep);
+            } else {
+                SetStatusAndAnnounce(L"Depolama temizliği iptal edildi.", true);
+            }
+            return 0;
+        }
+
+        case WM_APP_CLEAN_DONE: {
+            auto* resPtr = reinterpret_cast<StorageCleanResult*>(lParam);
+            g_busy = false;
+            SetControlsEnabled(true);
+            SendMessageW(g_hProgress, PBM_SETPOS, 0, 0);
+            if (!resPtr) return 0;
+            StorageCleanResult res = *resPtr;
+            delete resPtr;
+
+            std::wstring summary;
+            std::wstring logLine;
+            if (res.freeBeforeKb >= 0 && res.freeAfterKb >= 0) {
+                long long gainedKb = std::max(0LL, res.freeAfterKb - res.freeBeforeKb);
+                summary =
+                    L"Depolama temizliği tamamlandı!\n\n"
+                    L"Açılan tahmini alan: " + FormatSizeKb(gainedKb) + L"\n"
+                    L"Yeni boş alan: " + FormatSizeKb(res.freeAfterKb) + L"\n"
+                    L"Silinen kaldırılmış uygulama kalıntısı: " + std::to_wstring(res.removedOrphans) + L" klasör";
+                logLine =
+                    L"Temizlik tamamlandı — Açılan alan: " + FormatSizeKb(gainedKb) +
+                    L" | Yeni boş alan: " + FormatSizeKb(res.freeAfterKb) +
+                    L" | Silinen kalıntı: " + std::to_wstring(res.removedOrphans);
+            } else {
+                summary =
+                    L"Depolama temizliği tamamlandı!\n\n"
+                    L"Önbellekler, küçük resimler ve " + std::to_wstring(res.removedOrphans) + L" adet uygulama kalıntısı temizlendi.";
+                logLine = L"Temizlik tamamlandı — Silinen kalıntı klasör: " + std::to_wstring(res.removedOrphans);
+            }
+
+            AppendLogLineUI(logLine);
+            SetStatusAndAnnounce(L"Depolama ve kalıntı temizliği başarıyla tamamlandı.", false);
+            AnnounceToScreenReader(summary);
+            MessageBoxW(hWnd, summary.c_str(), L"Depolama Temizliği Tamamlandı", MB_OK | MB_ICONINFORMATION);
+            return 0;
+        }
+
         case WM_DESTROY: {
             KillTimer(hWnd, IDT_AUTO_POLL);
             KillTimer(hWnd, IDT_SEARCH_ANNOUNCE);
@@ -2085,7 +2471,7 @@ static LRESULT CALLBACK MainWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
                 g_hLblLiveAlert, g_hCmbDevices, g_hBtnRefreshDev, g_hBtnHelp,
                 g_hLblStatus, g_hEdtSearch, g_hCmbFilter, g_hBtnSelectAll,
                 g_hBtnClearSel, g_hListApps, g_hLblCount, g_hBtnUninstall,
-                g_hBtnDisable, g_hBtnRestore, g_hProgress, g_hEdtLog
+                g_hBtnDisable, g_hBtnRestore, g_hBtnClean, g_hProgress, g_hEdtLog
             };
             for (HWND h : accCtrls) ClearControlAccessibility(h);
 
@@ -2190,7 +2576,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
     g_hMainWnd = CreateWindowExW(
         0,
         wc.lpszClassName,
-        L"AslanAndırovit — Erişilebilir Android USB Uygulama Kaldırıcı",
+        L"AslanAndırovit v2.0.4 — Erişilebilir Android USB Uygulama Yöneticisi",
         WS_OVERLAPPEDWINDOW,
         posX, posY, winW, winH,
         nullptr,
@@ -2225,14 +2611,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
     UpdateWindow(g_hSplashWnd);
     SetForegroundWindow(g_hSplashWnd);
 
-    // Keyboard Accelerators (F1, F5, Ctrl+F, Delete)
+    // Keyboard Accelerators (F1, F5, Ctrl+F — Delete is handled in ListView LVN_KEYDOWN so Search Edit keeps Delete!)
     ACCEL accels[] = {
         {FVIRTKEY, VK_F1, ID_ACCEL_HELP},
         {FVIRTKEY, VK_F5, ID_ACCEL_REFRESH},
-        {FVIRTKEY | FCONTROL, 'F', ID_ACCEL_SEARCH},
-        {FVIRTKEY, VK_DELETE, ID_ACCEL_DELETE}
+        {FVIRTKEY | FCONTROL, 'F', ID_ACCEL_SEARCH}
     };
-    HACCEL hAccel = CreateAcceleratorTableW(accels, 4);
+    HACCEL hAccel = CreateAcceleratorTableW(accels, 3);
 
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

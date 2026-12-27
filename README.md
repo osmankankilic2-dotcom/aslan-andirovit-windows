@@ -1,13 +1,13 @@
 # AslanAndırovit for Windows — Screen-Reader Accessible Android USB App Manager
 
-**AslanAndırovit** (`v1.1.0`) is a single-file, zero-dependency Win32 desktop utility written in C++17 that lets blind, low-vision, and sighted Windows users inspect, disable, restore, and uninstall Android packages (including OEM bloatware) over USB Debugging without touching a command prompt or installing ADB manually.
+**AslanAndırovit** (`v2.0.4`) is a single-file, zero-dependency Win32 desktop utility written in C++17 that lets blind, low-vision, and sighted Windows users inspect, disable, restore, and uninstall Android packages (including OEM bloatware) over USB Debugging without touching a command prompt or installing ADB manually.
 
 Every control is built with native Win32 common controls, explicit MSAA (`IAccPropServices`) accessible names/help descriptions, mnemonic keyboard shortcuts, and live `ROLE_SYSTEM_ALERT` speech announcements for **NVDA**, **JAWS**, and **Windows Narrator**.
 
 - **Pre-built standalone executable (`.exe`):** available on the **[Releases](../../releases)** page.
 - **Linux / Debian / Ubuntu / Linux Mint edition (`.deb`, GTK 3 + ATK / Orca):** see **[aslan-andirovit-linux](https://github.com/osmankankilic2-dotcom/aslan-andirovit-linux)**.
-- **Direct download, v1.1.0 (`.exe`):** [AslanAndirovit_v1.1.0_Windows_x64.exe](https://github.com/osmankankilic2-dotcom/aslan-andirovit-windows/releases/download/v1.1.0/AslanAndirovit_v1.1.0_Windows_x64.exe)
-- **Doğrudan indirme, v1.1.0 (`.exe`):** [AslanAndirovit_v1.1.0_Windows_x64.exe](https://github.com/osmankankilic2-dotcom/aslan-andirovit-windows/releases/download/v1.1.0/AslanAndirovit_v1.1.0_Windows_x64.exe)
+- **Direct download, v2.0.4 (`.exe`):** [AslanAndirovit_v2.0.4_Windows_x64.exe](https://github.com/osmankankilic2-dotcom/aslan-andirovit-windows/releases/download/v2.0.4/AslanAndirovit_v2.0.4_Windows_x64.exe)
+- **Doğrudan indirme, v2.0.4 (`.exe`):** [AslanAndirovit_v2.0.4_Windows_x64.exe](https://github.com/osmankankilic2-dotcom/aslan-andirovit-windows/releases/download/v2.0.4/AslanAndirovit_v2.0.4_Windows_x64.exe)
 
 ---
 
@@ -50,7 +50,7 @@ AslanAndırovit solves both problems:
 
 ## Türkçe Açıklama (Turkish Overview)
 
-**AslanAndırovit (`v1.1.0` — Windows Sürümü)**, komut satırı veya ADB kurulumuyla uğraşmadan Android telefonunuzdaki istenmeyen uygulamaları **USB Hata Ayıklama** üzerinden güvenle görüntüleyip kaldırmanızı, devre dışı bırakmanızı veya geri yüklemenizi sağlayan, **NVDA, JAWS ve Windows Ekran Okuyucusu** ile tam uyumlu tek dosyalık (`.exe`) masaüstü uygulamasıdır.
+**AslanAndırovit (`v2.0.4` — Windows Sürümü)**, komut satırı veya ADB kurulumuyla uğraşmadan Android telefonunuzdaki istenmeyen uygulamaları **USB Hata Ayıklama** üzerinden güvenle görüntüleyip kaldırmanızı, devre dışı bırakmanızı veya geri yüklemenizi sağlayan, **NVDA, JAWS ve Windows Ekran Okuyucusu** ile tam uyumlu tek dosyalık (`.exe`) masaüstü uygulamasıdır.
 
 Hazır çalıştırılabilir **`.exe`** dosyasını sağ taraftaki **[Releases (Sürümler)](../../releases)** bölümünden indirebilirsiniz.
 
